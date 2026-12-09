@@ -167,15 +167,16 @@ class CalendarSyncer(
         if (active) request() else store.noteSharedPush("구글 캘린더 연동이 켜져 있어야 올릴 수 있어요")
     }
 
-    /** Asks the shared page which shared calendars this phone has (for picking one). */
+    /** Asks the shared page which shared calendars this phone has (for picking one); only while this is on. */
     fun refreshSharedSpaces() {
-        if (sent != null || !store.current.calendar.ready) return
+        val state = store.current.calendar
+        if (sent != null || !state.ready || !state.shareToShared) return
         send(SharedPlan(), noted = false)
     }
 
-    /** The shared page finished loading: what waited for it goes now. */
+    /** The shared page finished loading: what waited for it goes now. Nothing is asked of it while this is off. */
     fun onSharedPageLoaded() {
-        if (store.current.calendar.sharing) request() else if (spaces.value == null) refreshSharedSpaces()
+        if (store.current.calendar.sharing) request()
     }
 
     /**
@@ -312,7 +313,11 @@ class CalendarSyncer(
             }.getOrNull()
         }
         val plan = SharedPush.plan(data, today, events)
-        if (plan.ops.isEmpty() && !asked) return
+        if (plan.ops.isEmpty() && !asked) {
+            // Nothing to put up: the round still learns the shared calendars once, for picking one.
+            if (spaces.value == null) send(plan, noted = false)
+            return
+        }
         send(plan, noted = true)
     }
 
