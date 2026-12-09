@@ -26,11 +26,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.ckdgus6068.jellycalendar.core.CalendarSyncState
 import io.github.ckdgus6068.jellycalendar.core.FontChoice
 import io.github.ckdgus6068.jellycalendar.core.GoldenFind
 import io.github.ckdgus6068.jellycalendar.core.Look
 import io.github.ckdgus6068.jellycalendar.core.NextAlarm
 import io.github.ckdgus6068.jellycalendar.core.Settings
+import io.github.ckdgus6068.jellycalendar.ui.CalendarHost
 import io.github.ckdgus6068.jellycalendar.ui.alarmSourceName
 import io.github.ckdgus6068.jellycalendar.ui.common.JellyButton
 import io.github.ckdgus6068.jellycalendar.ui.common.JellyChip
@@ -63,6 +65,10 @@ fun SettingsScreen(
     onClearTray: () -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
+    /** Mirroring with Google Calendar; the section is left out where the phone offers no calendar. */
+    calendar: CalendarSyncState = CalendarSyncState(),
+    calendarHost: CalendarHost? = null,
+    onCalendarChange: ((CalendarSyncState) -> CalendarSyncState) -> Unit = {},
 ) {
     val colors = LocalJellyColors.current
     var pickingLook by remember { mutableStateOf(false) }
@@ -240,6 +246,11 @@ fun SettingsScreen(
                 enabled = trayCount > 0,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (calendarHost != null) {
+                Spacer(Modifier.height(8.dp))
+                ThinDivider()
+                CalendarSyncSection(calendar, calendarHost, onCalendarChange)
+            }
             if (golden != null) {
                 Spacer(Modifier.height(16.dp))
                 JellyButton(

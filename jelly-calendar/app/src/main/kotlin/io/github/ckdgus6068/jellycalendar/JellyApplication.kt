@@ -1,6 +1,7 @@
 package io.github.ckdgus6068.jellycalendar
 
 import android.app.Application
+import io.github.ckdgus6068.jellycalendar.calendar.CalendarSyncer
 import io.github.ckdgus6068.jellycalendar.core.FileStorage
 import io.github.ckdgus6068.jellycalendar.core.JellyStore
 import java.io.File
@@ -20,6 +21,10 @@ class JellyApplication : Application() {
     private lateinit var storage: FileStorage
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    /** Mirrors the jellies with a calendar on the phone (Google Calendar), when turned on in settings. */
+    lateinit var calendarSyncer: CalendarSyncer
+        private set
+
     override fun onCreate() {
         super.onCreate()
         storage = FileStorage(File(filesDir, "jelly-calendar.json"))
@@ -31,6 +36,8 @@ class JellyApplication : Application() {
                 withContext(Dispatchers.IO) { storage.save(data) }
             }
         }
+        calendarSyncer = CalendarSyncer(this, store, scope)
+        calendarSyncer.start()
     }
 
     /** Writes immediately, e.g. when the app goes to the background. */

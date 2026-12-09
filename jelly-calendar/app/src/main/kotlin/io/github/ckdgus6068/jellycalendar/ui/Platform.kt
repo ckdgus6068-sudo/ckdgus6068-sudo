@@ -7,12 +7,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.ckdgus6068.jellycalendar.core.CalendarChoice
 import io.github.ckdgus6068.jellycalendar.core.FontChoice
 import io.github.ckdgus6068.jellycalendar.core.Jelly
 import io.github.ckdgus6068.jellycalendar.core.Look
 import io.github.ckdgus6068.jellycalendar.ui.theme.BundledFonts
 import io.github.ckdgus6068.jellycalendar.ui.theme.LocalJellyColors
 import java.time.LocalDate
+import kotlinx.coroutines.flow.StateFlow
 
 /** Things only the phone can do. The Android implementation lives next to MainActivity. */
 interface JellyPlatform {
@@ -75,6 +77,34 @@ interface JellyPlatform {
 
     /** Lets the shared page take the back button first, e.g. to close an open sheet. */
     fun sharedBack(): Boolean = false
+
+    /** Mirroring with a calendar on the phone (Google Calendar); null where there is none. */
+    val calendar: CalendarHost? get() = null
+}
+
+/**
+ * Settings' handle on calendar mirroring. What is mirrored, and with which calendar, is kept in
+ * [io.github.ckdgus6068.jellycalendar.core.AppData.calendar]; this does the phone's part.
+ */
+interface CalendarHost {
+    /** A sync is under way. */
+    val syncing: StateFlow<Boolean>
+
+    fun hasPermission(): Boolean
+
+    /** Asks for reading and writing the phone's calendars; [onResult] says whether both were allowed. */
+    fun requestPermission(onResult: (Boolean) -> Unit)
+
+    /** The calendars on the phone; empty without the permission. */
+    suspend fun calendars(): List<CalendarChoice>
+
+    /** Mirroring was turned on or off, or another calendar was picked. */
+    fun changed()
+
+    fun syncNow()
+
+    /** Deletes the events the app sent and forgets every link; [onDone] gets how many went, -1 on failure. */
+    fun removeSent(onDone: (Int) -> Unit)
 }
 
 /** What the shared page shows inside the app, and what it may ask the app to do. */

@@ -42,7 +42,7 @@ class JellyStore(
 
     fun now(): LocalDateTime = clock()
     fun today(): LocalDate = clock().toLocalDate()
-    private fun nowMillis(): Long = clock().atZone(zone()).toInstant().toEpochMilli()
+    internal fun nowMillis(): Long = clock().atZone(zone()).toInstant().toEpochMilli()
 
     fun newId(): String = idFactory()
 
@@ -202,6 +202,34 @@ class JellyStore(
             }
         }
     }
+
+    /** Calendar mirroring: turned on or off, another calendar picked. Not undoable. */
+    fun updateCalendar(transform: (CalendarSyncState) -> CalendarSyncState) =
+        mutate { it.copy(calendar = transform(it.calendar)) }
+
+    /** Notes how the last calendar sync went; the time only when it worked. */
+    fun recordCalendarSync(result: SyncResult) {
+        val millis = nowMillis()
+        mutate { data ->
+            if (!data.calendar.enabled) {
+                data
+            } else {
+                val calendar = data.calendar
+                data.copy(
+                    calendar = calendar.copy(
+                        lastSyncAt = if (result.ok) millis else calendar.lastSyncAt,
+                        lastSyncSummary = result.summary(),
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * For [CalendarMirror]: one step over the latest data, run again if something else changed it
+     * meanwhile, so an edit made during a sync is never lost. Not undoable.
+     */
+    internal fun mirror(transform: (AppData) -> AppData) = mutate(transform)
 
     fun markAlarmRequested(date: LocalDate, minute: Int) {
         val millis = nowMillis()

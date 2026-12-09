@@ -195,6 +195,8 @@ data class AppData(
     val seeded: Boolean = false,
     /** The hidden golden jelly, once it has been found on this phone (GoldenJelly.kt). */
     val golden: GoldenFind? = null,
+    /** Mirroring into a calendar on the phone, e.g. Google Calendar (CalendarMirror.kt). */
+    val calendar: CalendarSyncState = CalendarSyncState(),
 ) {
     fun jelly(id: String): Jelly? = jellies.firstOrNull { it.id == id }
     fun routine(id: String?): Routine? = id?.let { rid -> routines.firstOrNull { it.id == rid } }

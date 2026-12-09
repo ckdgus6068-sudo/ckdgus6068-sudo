@@ -496,6 +496,9 @@ fun JellyCalendarApp(
                                 if (decoded == null) notify("백업 파일을 읽을 수 없어요") else pendingImport = decoded
                             }
                         },
+                        calendar = data.calendar,
+                        calendarHost = platform.calendar,
+                        onCalendarChange = { store.updateCalendar(it) },
                     )
                     Screen.GUIDE -> GuideScreen(
                         settings = data.settings,
@@ -634,7 +637,9 @@ fun JellyCalendarApp(
                     text = { Text("젤리 ${incoming.jellies.size}개, 반복 젤리 ${incoming.routines.size}개가 지금 데이터를 대신해요.") },
                     confirmButton = {
                         TextButton(onClick = {
-                            store.replaceAll(incoming)
+                            // The calendar link is this phone's own: keep it, and let the markers
+                            // tie the restored jellies to their events again (no copies).
+                            store.replaceAll(incoming.copy(calendar = store.current.calendar.copy(links = emptyList())))
                             store.refresh(weekDays)
                             pendingImport = null
                             notify("백업을 불러왔어요", undo = true)

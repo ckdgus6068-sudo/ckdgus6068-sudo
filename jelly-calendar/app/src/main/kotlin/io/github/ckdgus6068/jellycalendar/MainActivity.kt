@@ -1,5 +1,6 @@
 package io.github.ckdgus6068.jellycalendar
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
@@ -31,8 +32,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
+import io.github.ckdgus6068.jellycalendar.core.CalendarChoice
 import io.github.ckdgus6068.jellycalendar.core.FontChoice
 import io.github.ckdgus6068.jellycalendar.core.Look
+import io.github.ckdgus6068.jellycalendar.ui.CalendarHost
 import io.github.ckdgus6068.jellycalendar.ui.JellyCalendarApp
 import io.github.ckdgus6068.jellycalendar.ui.JellyPlatform
 import io.github.ckdgus6068.jellycalendar.ui.SharedHost
@@ -42,6 +45,7 @@ import io.github.ckdgus6068.jellycalendar.ui.theme.DarkJellyColors
 import io.github.ckdgus6068.jellycalendar.ui.theme.DisplayFace
 import io.github.ckdgus6068.jellycalendar.ui.theme.LightJellyColors
 import java.time.LocalDate
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -78,6 +82,14 @@ class MainActivity : ComponentActivity() {
             contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
         }.isSuccess
         toast(if (saved) "백업 파일을 저장했어요" else "백업 파일을 저장하지 못했어요")
+    }
+
+    private var pendingPermission: ((Boolean) -> Unit)? = null
+
+    private val calendarPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val callback = pendingPermission
+        pendingPermission = null
+        callback?.invoke(grants.values.isNotEmpty() && grants.values.all { it })
     }
 
     private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -167,6 +179,29 @@ class MainActivity : ComponentActivity() {
         )
 
         private fun face(id: Int, weight: FontWeight) = DisplayFace(FontFamily(Font(id, weight)), weight)
+
+        override val calendar: CalendarHost = object : CalendarHost {
+            override val syncing: StateFlow<Boolean> get() = app.calendarSyncer.syncing
+
+            override fun hasPermission(): Boolean = app.calendarSyncer.gateway.hasPermission()
+
+            override fun requestPermission(onResult: (Boolean) -> Unit) {
+                if (hasPermission()) {
+                    onResult(true)
+                    return
+                }
+                pendingPermission = onResult
+                calendarPermission.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+            }
+
+            override suspend fun calendars(): List<CalendarChoice> = app.calendarSyncer.calendars()
+
+            override fun changed() = app.calendarSyncer.changed()
+
+            override fun syncNow() = app.calendarSyncer.request()
+
+            override fun removeSent(onDone: (Int) -> Unit) = app.calendarSyncer.removeSent(onDone)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -205,6 +240,8 @@ class MainActivity : ComponentActivity() {
         // Coming back from Samsung Clock (or from the night): pick up the next alarm and the new day.
         app.store.observeAlarm(AlarmBridge.readNextAlarm(this))
         app.store.refresh(emptyList())
+        // Back in the app: take in what changed in the calendar meanwhile (only when turned on).
+        app.calendarSyncer.request()
     }
 
     override fun onStop() {
