@@ -4,6 +4,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -43,6 +44,10 @@ class SharedMirrorTest {
         assertTrue(items[1].done)
         assertNull(items[2].startMin)
         assertEquals(24 * 60, items[2].durationMin)
+        assertFalse(items[0].ownPush)
+        // What this account put up through the app is marked by the page (an older page leaves it out).
+        val own = SharedMirror.parse("""{"items":[{"id":"s:j1","title":"저녁","date":"2026-12-10","mine":true}]}""")
+        assertTrue(own!!.single().ownPush)
         assertNull(SharedMirror.parse("not json"))
         assertNull(SharedMirror.parse("[1,2,3]"))
         assertEquals(emptyList(), SharedMirror.parse("{}"))

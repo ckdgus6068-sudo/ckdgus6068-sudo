@@ -11,6 +11,7 @@ import io.github.ckdgus6068.jellycalendar.core.CalendarChoice
 import io.github.ckdgus6068.jellycalendar.core.FontChoice
 import io.github.ckdgus6068.jellycalendar.core.Jelly
 import io.github.ckdgus6068.jellycalendar.core.Look
+import io.github.ckdgus6068.jellycalendar.core.SharedSpace
 import io.github.ckdgus6068.jellycalendar.ui.theme.BundledFonts
 import io.github.ckdgus6068.jellycalendar.ui.theme.LocalJellyColors
 import java.time.LocalDate
@@ -108,6 +109,15 @@ interface CalendarHost {
 
     /** The shared copies were turned off: deletes them; [onDone] gets how many went, -1 on failure. */
     fun removeShared(onDone: (Int) -> Unit)
+
+    /** The phone's shared calendars, as the shared page last listed them; null until it has. */
+    val sharedSpaces: StateFlow<List<SharedSpace>?>
+
+    /** Asks the shared page for [sharedSpaces] again. */
+    fun refreshSharedSpaces()
+
+    /** "지금 올리기": puts up what changed now and notes how it went. */
+    fun pushShared()
 }
 
 /** What the shared page shows inside the app, and what it may ask the app to do. */

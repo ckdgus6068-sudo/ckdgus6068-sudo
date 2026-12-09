@@ -594,6 +594,7 @@ try {
       setAlarm: call('setAlarm'),
       openAlarmEditor: call('openAlarmEditor'),
       mirrorShared: call('mirrorShared'),
+      onSharedPush: call('onSharedPush'),
     };
   }, `${month}-17`);
   const called = (page, name, arg) => page.waitForFunction(
@@ -648,7 +649,7 @@ try {
   const mirrored = JSON.parse((await mirrorCalls())[0]).items;
   const keys = [...new Set(mirrored.flatMap((it) => Object.keys(it)))].sort().join(',');
   check(
-    mirrored.length >= 3 && keys === 'date,done,duration,id,start,title' &&
+    mirrored.length >= 3 && keys === 'date,done,duration,id,mine,start,title' && mirrored.every((it) => it.mine === false) &&
       mirrored.every((it) => /^[^:]+:[^:]+$/.test(it.id) && /^\d{4}-\d{2}-\d{2}$/.test(it.date)) &&
       !mirrored.some((it) => ['헬스', '보고서 작성'].includes(it.title)),
     `calendar copies: the shared jellies go to the app as plain fields, without memos (${mirrored.length}, ${keys})`,
@@ -754,6 +755,119 @@ try {
   await tid(app, 'add-personal').click();
   await called(app, 'createPersonal', day);
   check(true, 'all: + makes my own jelly in the app on the day shown');
+
+  // 8b. "공유 젤리로 자동 올리기": the app names what to put up, under an id made from its own key;
+  // the page seals and writes it (the app holds no key), and the other phone sees it.
+  const pushAnswers = () => app.evaluate(() => window.__calls.filter((c) => c[0] === 'onSharedPush').map((c) => JSON.parse(c[1])));
+  const pushed = async (request) => {
+    const before = (await pushAnswers()).length;
+    await app.evaluate((r) => window.jellyHost.pushShared(JSON.stringify(r)), request);
+    await app.waitForFunction((n) => window.__calls.filter((c) => c[0] === 'onSharedPush').length > n, before, { timeout: 30000 });
+    return (await pushAnswers()).at(-1);
+  };
+  const autoId = 'j0123456789abcdef01234567';
+  const autoDay = `${month}-26`;
+  const autoLine = (title, extra = {}) => ({
+    key: 'jelly:auto1', op: 'upsert', sharedId: autoId, spaceId: '', title, date: autoDay,
+    start: 19 * 60, duration: 90, done: false, flavor: 4, note: '', pinned: false, create: true, ...extra,
+  });
+  // An empty request only asks which calendars there are; the one both phones are in is picked.
+  let answer = await pushed({ v: 1, spaceId: '', ops: [] });
+  const both = answer.spaces?.find((x) => x.name === '공유 젤리 달력')?.id;
+  check(answer.reason === null && answer.results.length === 0 && !!both, 'auto-share: an empty request lists the calendars to pick from');
+  answer = await pushed({ v: 1, spaceId: both, ops: [autoLine('자동 공유 저녁', { spaceId: both })] });
+  check(
+    answer.reason === null && !!answer.spaceId && answer.results.length === 1 && answer.results[0].ok &&
+      !answer.results[0].gone && answer.spaces?.length === 2,
+    `auto-share: the page writes what the app asks, in the calendar open there (${(answer.spaces || []).map((x) => x.name).join(', ')})`,
+  );
+  const autoSpace = answer.spaceId;
+  check(autoSpace === both, 'auto-share: written into the calendar picked');
+  await b.goto(BASE);
+  await tid(b, 'view-month').click();
+  await openDay(b, autoDay);
+  await sheetCards(b, '자동 공유 저녁').waitFor({ timeout: 15000 });
+  check((await sheetCards(b, '자동 공유 저녁').textContent()).includes('창현'), 'auto-share: the other phone sees it, put up in the app person\'s name');
+
+  answer = await pushed({ v: 1, spaceId: autoSpace, ops: [autoLine('자동 공유 저녁 7시', { spaceId: autoSpace, create: false })] });
+  check(answer.results[0].ok && !answer.results[0].gone, 'auto-share: the same id again changes it');
+  await sheetCards(b, '자동 공유 저녁 7시').waitFor({ timeout: 15000 });
+  check((await sheetCards(b, '자동 공유').count()) === 1, 'auto-share: still one jelly, not two');
+
+  // With the calendar copies on as well, the app is told this one is its own (no copy of it is made).
+  const mirrorsBefore = (await mirrorCalls()).length;
+  await app.evaluate(() => {
+    window.__host = { ...window.__host, calendarMirrorShared: true };
+    window.jellyHost.poke();
+  });
+  await app.waitForFunction((n) => window.__calls.filter((c) => c[0] === 'mirrorShared').length > n, mirrorsBefore, { timeout: 10000 });
+  const listed = JSON.parse((await mirrorCalls()).at(-1)).items;
+  check(
+    listed.some((it) => it.id === `${autoSpace}:${autoId}` && it.mine === true) && listed.filter((it) => it.mine).length === 1,
+    'auto-share: the list for calendar copies marks it as put up by this account',
+  );
+  await app.evaluate(() => {
+    window.__host = { ...window.__host, calendarMirrorShared: false };
+    window.jellyHost.poke();
+  });
+
+  // A memo on it from the other phone; then the app takes it down, memo and all.
+  await sheetCards(b, '자동 공유 저녁 7시').click();
+  await tid(b, 'memo-input').fill('좋아요');
+  await tid(b, 'memo-send').click();
+  await b.locator('.memo', { hasText: '좋아요' }).waitFor();
+  // The memo shows at once from the phone's own cache; the server copy follows.
+  let memoOnServer = false;
+  for (let i = 0; i < 30 && !memoOnServer; i++) {
+    memoOnServer = (await rawDocs('memos')).includes(`jellies/${autoId}/memos/`);
+    if (!memoOnServer) await b.waitForTimeout(500);
+  }
+  check(memoOnServer, 'auto-share: the other phone leaves a memo on it');
+  await tid(b, 'sheet-close').click();
+  answer = await pushed({ v: 1, spaceId: autoSpace, ops: [{ key: 'jelly:auto1', op: 'delete', sharedId: autoId, spaceId: autoSpace }] });
+  check(answer.results[0].ok, 'auto-share: the app takes it down');
+  await sheetCards(b, '자동 공유').waitFor({ state: 'detached', timeout: 15000 });
+  check(
+    !(await rawDocs('memos')).includes(`jellies/${autoId}/memos/`) && !(await rawDocs('jellies')).includes(`jellies/${autoId}"`),
+    'auto-share: gone from the other phone, memos and all',
+  );
+
+  // Deleted there: an update finds it gone and does not make it again.
+  answer = await pushed({ v: 1, spaceId: autoSpace, ops: [autoLine('자동 공유 저녁 8시', { spaceId: autoSpace, create: false })] });
+  check(answer.results[0].ok && answer.results[0].gone, 'auto-share: one deleted there is reported gone, not made again');
+  await b.waitForTimeout(1500);
+  check((await sheetCards(b, '자동 공유').count()) === 0 && !(await rawDocs('jellies')).includes(`jellies/${autoId}"`), 'auto-share: and it stays gone');
+
+  // Nothing the app did not put up is ever touched, and a calendar not on this phone is refused.
+  const someone = (await rawDocs('jellies')).match(new RegExp(`spaces/${autoSpace}/jellies/([A-Za-z0-9]{20})"`))?.[1];
+  answer = await pushed({ v: 1, spaceId: autoSpace, ops: [{ key: 'x', op: 'delete', sharedId: someone, spaceId: autoSpace }] });
+  check(
+    !!someone && !answer.results[0].ok && answer.results[0].error === 'bad-id' && (await rawDocs('jellies')).includes(`jellies/${someone}"`),
+    'auto-share: a jelly the app did not put up is left alone',
+  );
+  answer = await pushed({ v: 1, spaceId: 'not-a-calendar', ops: [autoLine('없는 달력', { spaceId: 'not-a-calendar' })] });
+  check(answer.reason === 'no-space' && answer.spaces?.length === 2 && answer.results.length === 0, 'auto-share: a calendar not on this phone is refused, with the list to pick from');
+
+  // Signed out: nothing is written, and the app is told why.
+  const outContext = await browser.newContext({
+    viewport: { width: 412, height: 915 },
+    isMobile: true,
+    hasTouch: true,
+    locale: 'ko-KR',
+    timezoneId: 'Asia/Seoul',
+    userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-S921N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Mobile Safari/537.36 JellyCalendarApp/0.2',
+  });
+  const out = await outContext.newPage();
+  await out.addInitScript(() => {
+    window.__answers = [];
+    window.JellyBridge = { hostState: () => JSON.stringify({ mode: 'shared' }), onSharedPush: (j) => window.__answers.push(j) };
+  });
+  await out.goto(BASE);
+  await tid(out, 'account-step').waitFor();
+  await out.evaluate(() => window.jellyHost.pushShared(JSON.stringify({ v: 1, spaceId: '', ops: [] })));
+  await out.waitForFunction(() => window.__answers.length > 0, null, { timeout: 30000 });
+  check(JSON.parse(await out.evaluate(() => window.__answers[0])).reason === 'signed-out', 'auto-share: signed out, nothing is written and the app is told why');
+  await outContext.close();
 
   // 9. Google inside the app: the app hands over an ID token (a stand-in the emulator accepts). A
   // vault password set on one phone opens the calendar on the next one.

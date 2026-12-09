@@ -42,8 +42,30 @@ data class CalendarSyncState(
      * since the copies are not end-to-end encrypted like the shared calendar itself.
      */
     val mirrorShared: Boolean = false,
+    /**
+     * Puts the jellies (and tagged all-day events) that came from the calendar up in a shared
+     * calendar too ([SharedPush]), through the shared page, which holds the keys. Off until turned on.
+     */
+    val shareToShared: Boolean = false,
+    /** True: only what carries [shareTag]. False: everything that qualifies. */
+    val shareTagOnly: Boolean = true,
+    /** Marks what to put up; taken out of the title on the way. */
+    val shareTag: String = "[공유]",
+    /** Sends the jelly's note too; otherwise only the title, day and time. */
+    val shareNotes: Boolean = false,
+    /** The shared calendar to put things in; "" until the shared page has picked one (the one open there). */
+    val shareSpaceId: String = "",
+    /** What the app has put up, so that it never changes or deletes anything else. */
+    val shareLinks: List<SharedLink> = emptyList(),
+    val shareLastAt: Long = 0L,
+    val shareLastSummary: String = "",
+    /** Turned off with "지우기": what was put up is deleted, then this goes back to false. */
+    val sharePurge: Boolean = false,
 ) {
     val ready: Boolean get() = enabled && calendarId > 0L
+
+    /** Something is to be sent to the shared page: putting up, or taking down after turning it off. */
+    val sharing: Boolean get() = ready && (shareToShared || (sharePurge && shareLinks.isNotEmpty()))
 }
 
 /**

@@ -532,6 +532,34 @@ export async function updateJelly(spaceId, jellyId, patch, myName) {
   });
 }
 
+/**
+ * Puts up a jelly under the id the app made for it (from its own key, so a retry writes the same one
+ * again, never a second one). Only for a new one: one already there is changed with updateJelly.
+ */
+export async function putJelly(spaceId, jellyId, fields, myName) {
+  const me = uid();
+  const sealed = await sealAll(keyOf(spaceId), jellyAt(spaceId, jellyId), {
+    title: fields.title,
+    date: fields.date,
+    start: fields.start ?? null,
+    duration: fields.duration,
+    flavor: fields.flavor,
+    done: !!fields.done,
+    note: fields.note ?? '',
+    pinned: false,
+    byName: myName,
+    updatedByName: myName,
+  });
+  return setDoc(doc(db, 'spaces', spaceId, 'jellies', jellyId), {
+    ...sealed,
+    by: me,
+    createdAt: serverTimestamp(),
+    updatedBy: me,
+    updatedAt: serverTimestamp(),
+    memoCount: 0,
+  });
+}
+
 /** Deletes a jelly together with all of its memos. */
 export async function deleteJelly(spaceId, jellyId) {
   const ref = doc(db, 'spaces', spaceId, 'jellies', jellyId);

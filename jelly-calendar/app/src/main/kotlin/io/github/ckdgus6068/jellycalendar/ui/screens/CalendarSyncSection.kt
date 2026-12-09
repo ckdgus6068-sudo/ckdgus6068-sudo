@@ -164,6 +164,7 @@ fun CalendarSyncSection(
                 }
             },
         )
+        SharedPushSection(state = state, host = host, onChange = onChange, nowMillis = nowMillis)
         Text(
             keepWords(
                 "캘린더의 반복 일정과 종일 일정, 오늘 이전 일정은 젤리로 가져오지 않아요. " +
@@ -348,7 +349,7 @@ private fun CalendarChoiceRow(choice: CalendarChoice, selected: Boolean, onClick
 }
 
 /** "방금", "5분 전", "3시간 전", "어제", "12월 9일". */
-private fun ago(millis: Long, now: Long): String {
+internal fun ago(millis: Long, now: Long): String {
     val minutes = (now - millis) / 60_000L
     if (minutes < 1) return "방금"
     if (minutes < 60) return "${minutes}분 전"

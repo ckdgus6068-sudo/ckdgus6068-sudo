@@ -3,6 +3,7 @@ package io.github.ckdgus6068.jellycalendar
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -32,9 +33,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
+import io.github.ckdgus6068.jellycalendar.calendar.SharedPushChannel
 import io.github.ckdgus6068.jellycalendar.core.CalendarChoice
 import io.github.ckdgus6068.jellycalendar.core.FontChoice
 import io.github.ckdgus6068.jellycalendar.core.Look
+import io.github.ckdgus6068.jellycalendar.core.SharedSpace
 import io.github.ckdgus6068.jellycalendar.ui.CalendarHost
 import io.github.ckdgus6068.jellycalendar.ui.JellyCalendarApp
 import io.github.ckdgus6068.jellycalendar.ui.JellyPlatform
@@ -46,6 +49,8 @@ import io.github.ckdgus6068.jellycalendar.ui.theme.DisplayFace
 import io.github.ckdgus6068.jellycalendar.ui.theme.LightJellyColors
 import java.time.LocalDate
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,6 +65,37 @@ class MainActivity : ComponentActivity() {
 
     /** Kept for the life of the screen, so switching tabs does not reload the shared calendar. */
     private var sharedWeb: WebView? = null
+
+    /** The shared page has finished loading (it may still be signing in). */
+    @Volatile
+    private var pageLoaded = false
+
+    /**
+     * The shared page as the calendar sync reaches it to put jellies up in a shared calendar
+     * ("공유 젤리로 자동 올리기"). An older copy of the page cannot: it is answered for, as such.
+     */
+    private val pushChannel = object : SharedPushChannel {
+        override val loaded: Boolean get() = pageLoaded
+
+        override fun send(request: String) {
+            runOnUiThread {
+                val web = sharedWeb
+                if (web == null) {
+                    app.calendarSyncer.onSharedPageMissing()
+                    return@runOnUiThread
+                }
+                val js = "(function(){var h=window.jellyHost;if(!h||typeof h.poke!=='function')return 'none';" +
+                    "if(typeof h.pushShared!=='function')return 'old';h.pushShared(${JSONObject.quote(request)});return 'ok';})()"
+                web.evaluateJavascript(js) { result ->
+                    when (result) {
+                        "\"ok\"" -> Unit
+                        "\"old\"" -> app.calendarSyncer.onSharedPush("{\"v\":1,\"reason\":\"old-page\"}")
+                        else -> app.calendarSyncer.onSharedPageMissing()
+                    }
+                }
+            }
+        }
+    }
 
     /** What the shared page should show, as the JSON it reads through [ShareBridge.hostState]. */
     @Volatile
@@ -203,6 +239,19 @@ class MainActivity : ComponentActivity() {
             override fun removeSent(onDone: (Int) -> Unit) = app.calendarSyncer.removeSent(onDone)
 
             override fun removeShared(onDone: (Int) -> Unit) = app.calendarSyncer.removeShared(onDone)
+
+            override val sharedSpaces: StateFlow<List<SharedSpace>?> get() = app.calendarSyncer.sharedSpaces
+
+            override fun refreshSharedSpaces() {
+                // The page is made on demand: asking for its calendars opens it in the background.
+                sharedWebView()
+                app.calendarSyncer.refreshSharedSpaces()
+            }
+
+            override fun pushShared() {
+                sharedWebView()
+                app.calendarSyncer.pushNow()
+            }
         }
     }
 
@@ -218,6 +267,14 @@ class MainActivity : ComponentActivity() {
                     .systemBarsPadding(),
             ) {
                 JellyCalendarApp(store = app.store, platform = platform)
+            }
+        }
+        app.calendarSyncer.pushChannel = pushChannel
+        // Putting jellies up needs the shared page, which holds the keys: with that on, it is opened
+        // in the background at once rather than when its tab is first shown.
+        lifecycleScope.launch {
+            app.store.data.map { it.calendar.sharing }.distinctUntilChanged().collect { on ->
+                if (on) sharedWebView()
             }
         }
     }
@@ -257,6 +314,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (app.calendarSyncer.pushChannel === pushChannel) app.calendarSyncer.pushChannel = null
+        pageLoaded = false
         sharedWeb?.destroy()
         sharedWeb = null
         super.onDestroy()
@@ -286,6 +345,12 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun mirrorShared(json: String) {
             app.calendarSyncer.onSharedSnapshot(json)
+        }
+
+        /** The page's answer to what the app asked it to put up in a shared calendar ([SharedPushChannel]). */
+        @JavascriptInterface
+        fun onSharedPush(json: String) {
+            app.calendarSyncer.onSharedPush(json)
         }
 
         /** Whether the app can sign in with Google for the page (set up in res/values/config.xml). */
@@ -443,6 +508,16 @@ class MainActivity : ComponentActivity() {
                 // Anything else (a link in a memo, say) opens in the browser.
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
                 return true
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                pageLoaded = false
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (pageLoaded) return
+                pageLoaded = true
+                app.calendarSyncer.onSharedPageLoaded()
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {

@@ -43,6 +43,43 @@ tap_bottom() {
     adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
 }
 
+# The screen's elements, with the word joiners the app puts between Korean letters (so that lines
+# wrap between words) taken out, so that a label can be looked for as it reads.
+dump_plain() {
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+    adb exec-out cat /sdcard/ui.xml | sed 's/\xe2\x81\xa0//g' > "$out/ui.xml"
+}
+
+# Taps the first element whose text (or, with "content-desc" as "$2", description) is exactly "$1".
+tap_label() {
+    dump_plain
+    local bounds
+    bounds=$(grep -o "${2:-text}=\"$1\"[^>]*bounds=\"\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]\"" "$out/ui.xml" | head -n 1 |
+        sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
+    if [ -z "$bounds" ]; then
+        echo "::warning::no element labelled $1"
+        return 1
+    fi
+    set -- $bounds
+    adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+}
+
+# Scrolls down until an element with text "$1" is on screen.
+scroll_to() {
+    local size w h
+    size=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -n 1)
+    w=${size%x*}
+    h=${size#*x}
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        dump_plain
+        grep -q "text=\"$1\"" "$out/ui.xml" && return 0
+        adb shell input swipe $(( w / 2 )) $(( h * 3 / 4 )) $(( w / 2 )) $(( h / 3 )) 400
+        sleep 1
+    done
+    echo "::warning::$1 never came on screen"
+    return 1
+}
+
 alive() {
     [ -n "$(adb shell pidof "$pkg" | tr -d '\r')" ]
 }
@@ -76,6 +113,23 @@ flat_page=0
 if echo "$viewport" | grep -Eq 'vh100=0$'; then
     echo "::error::the shared page sees a zero viewport height"
     flat_page=1
+fi
+
+# Settings, with the Google Calendar sync turned on (the permission granted ahead, so no system
+# dialog): the auto-share switch under it is shown, not tapped.
+adb shell pm grant "$pkg" android.permission.READ_CALENDAR
+adb shell pm grant "$pkg" android.permission.WRITE_CALENDAR
+if tap_label "메뉴" content-desc && sleep 2 && tap_label "설정" && sleep 3 && scroll_to "구글 캘린더 연동"; then
+    tap_label "구글 캘린더 연동" && sleep 3
+    # The calendar picker opens; the emulator has no Google calendar to pick.
+    shot 7a-calendar-picker
+    adb shell input keyevent KEYCODE_BACK
+    sleep 2
+    scroll_to "공유 젤리로 자동 올리기" && sleep 1
+    shot 7b-settings-auto-share
+    grep -q 'text="공유 젤리로 자동 올리기"' "$out/ui.xml" || echo "::warning::the auto-share switch is not in settings"
+    adb shell input keyevent KEYCODE_BACK
+    sleep 2
 fi
 
 # Cold start again, now with saved data and the guide already seen.

@@ -20,6 +20,11 @@ data class SharedItem(
     val startMin: Int?,
     val durationMin: Int,
     val done: Boolean,
+    /**
+     * Put up by this account through the app ([SharedPush]): the person's own event, already in
+     * their calendar, so no copy is made of it.
+     */
+    val ownPush: Boolean = false,
 )
 
 /** A copy of a shared jelly found in the calendar. */
@@ -90,11 +95,13 @@ object SharedMirror {
         val start: Int? = null,
         val duration: Int = 60,
         val done: Boolean = false,
+        val mine: Boolean = false,
     )
 
     /**
      * The page's list: `{"items":[{"id","title","date":"yyyy-MM-dd","start":minutes|null,
-     * "duration","done"}]}`. Null when it cannot be read, so a broken message changes nothing.
+     * "duration","done","mine"}]}` ("mine": put up by this account through the app; an older page
+     * leaves it out). Null when it cannot be read, so a broken message changes nothing.
      */
     fun parse(text: String): List<SharedItem>? {
         if (text.length > MAX_TEXT) return null
@@ -110,6 +117,7 @@ object SharedMirror {
                 startMin = w.start?.takeIf { it in 0 until DAY_MIN },
                 durationMin = w.duration.coerceIn(MIN_DURATION, DAY_MIN),
                 done = w.done,
+                ownPush = w.mine,
             )
         }.toList()
     }

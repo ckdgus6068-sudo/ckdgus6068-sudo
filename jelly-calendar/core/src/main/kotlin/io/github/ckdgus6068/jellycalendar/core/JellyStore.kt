@@ -226,6 +226,29 @@ class JellyStore(
     }
 
     /**
+     * The shared page's [answer] to [plan] ([SharedPush.confirm]) over the latest data. With
+     * [noted], also the line under "지금 올리기"; a request that only asked for the list of shared
+     * calendars leaves that line as it was. Not undoable.
+     */
+    fun recordSharedPush(plan: SharedPlan, answer: PushAnswer, noted: Boolean = true) {
+        val millis = nowMillis()
+        mutate { data ->
+            val next = SharedPush.confirm(data, plan, answer, millis)
+            if (!noted) {
+                next
+            } else {
+                next.copy(calendar = next.calendar.copy(shareLastAt = millis, shareLastSummary = SharedPush.summary(plan, answer)))
+            }
+        }
+    }
+
+    /** The line under "지금 올리기" when nothing was sent (nothing to put up, the page not there). */
+    fun noteSharedPush(text: String) {
+        val millis = nowMillis()
+        updateCalendar { it.copy(shareLastAt = millis, shareLastSummary = text) }
+    }
+
+    /**
      * For [CalendarMirror]: one step over the latest data, run again if something else changed it
      * meanwhile, so an edit made during a sync is never lost. Not undoable.
      */

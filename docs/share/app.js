@@ -443,6 +443,10 @@ window.jellyHost = {
   googleFailed(reason) {
     if (reason !== 'cancelled') toast('구글 로그인을 하지 못했어요');
   },
+  /** "공유 젤리로 자동 올리기": the app's list of what to write; the answer goes to JellyBridge.onSharedPush. */
+  pushShared(json) {
+    pushShared(json);
+  },
 };
 
 function readHost() {
@@ -1226,6 +1230,119 @@ function render() {
   pushSharedMirror();
 }
 
+// ---------------------------------------------------------------- putting up for the app
+
+// The ids the app makes for what it puts up ("j" and 24 hex digits); nothing else is touched for it.
+const PUSHED_ID = /^j[0-9a-f]{24}$/;
+let pushing = Promise.resolve();
+
+/**
+ * Inside the app, with "공유 젤리로 자동 올리기" on: writes what the app asks into a shared calendar,
+ * sealed here like any jelly put up on this page (the app holds no key), and answers through
+ * JellyBridge.onSharedPush. Each line names its jelly by an id the app made from its own key. Only
+ * jellies this account put up under such an id are ever changed or deleted; one that someone
+ * deleted is reported gone and made again only when the app says so. One request at a time.
+ */
+function pushShared(json) {
+  pushing = pushing.then(() => answerPush(json)).catch((e) => console.warn(e));
+}
+
+async function answerPush(json) {
+  const reply = (answer) => {
+    try {
+      bridge?.onSharedPush?.(JSON.stringify({ v: 1, spaceId: '', results: [], reason: null, ...answer }));
+    } catch (e) {
+      console.warn(e);
+    }
+  };
+  let request;
+  try {
+    request = JSON.parse(json);
+  } catch {
+    return reply({ reason: 'bad-request' });
+  }
+  // Just opened: signing in and opening the calendars may take a moment.
+  if (!(await waitUntil(() => ready, 20000))) return reply({ reason: 'busy' });
+  if (!state.uid) return reply({ reason: 'signed-out' });
+  const mine = () => savedSpaces().filter((id) => !leaving.has(id));
+  if (!(await waitUntil(() => mine().every((id) => groups.get(id)?.ready), 20000))) return reply({ reason: 'busy' });
+  const ids = mine();
+  const spaces = ids.map((id) => ({ id, name: groupName(groups.get(id)) }));
+  const asked = typeof request?.spaceId === 'string' ? request.spaceId : '';
+  const spaceId = asked
+    ? (ids.includes(asked) ? asked : '')
+    : (ids.includes(state.spaceId) ? state.spaceId : ids.length === 1 ? ids[0] : '');
+  if (!spaceId) return reply({ reason: 'no-space', spaces });
+  if (!state.myName) return reply({ reason: 'name', spaceId, spaces });
+  const results = [];
+  let offline = false;
+  for (const op of Array.isArray(request.ops) ? request.ops.slice(0, 200) : []) {
+    const line = { key: String(op?.key ?? ''), op: String(op?.op ?? ''), sharedId: String(op?.sharedId ?? '') };
+    try {
+      const done = await applyPush(op.spaceId || spaceId, op, offline);
+      if (done.queued) offline = true;
+      results.push({ ...line, ...done });
+    } catch (e) {
+      console.warn(e);
+      results.push({ ...line, ok: false, error: e?.code || 'failed' });
+    }
+  }
+  reply({ spaceId, results, spaces });
+}
+
+async function applyPush(spaceId, op, offline) {
+  const g = groups.get(spaceId);
+  if (!g?.ready || !savedSpaces().includes(spaceId)) return { ok: false, error: 'no-space' };
+  const id = String(op.sharedId ?? '');
+  if (!PUSHED_ID.test(id)) return { ok: false, error: 'bad-id' };
+  const found = g.jellies.find((j) => j.id === id);
+  if (found && found.by !== state.uid) return { ok: false, error: 'not-mine' };
+  if (op.op === 'delete') return found ? settle(store.deleteJelly(spaceId, id), offline) : { ok: true };
+  if (op.op !== 'upsert') return { ok: false, error: 'bad-op' };
+  const fields = pushedFields(op);
+  if (!fields) return { ok: false, error: 'bad-fields' };
+  if (found) return settle(store.updateJelly(spaceId, id, fields, state.myName), offline);
+  // Deleted here by someone since it went up: not made again unless the app says so.
+  if (!op.create) return { ok: true, gone: true };
+  return settle(store.putJelly(spaceId, id, fields, state.myName), offline);
+}
+
+/** The fields of a line from the app, within this page's own limits; null when unusable. */
+function pushedFields(op) {
+  const title = typeof op.title === 'string' ? op.title.trim().slice(0, 80) : '';
+  if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(op.date || '')) return null;
+  return {
+    title,
+    date: op.date,
+    start: Number.isInteger(op.start) && op.start >= 0 && op.start < 1440 ? op.start : null,
+    duration: Number.isInteger(op.duration) ? Math.min(1440, Math.max(5, op.duration)) : 60,
+    flavor: Number.isInteger(op.flavor) && op.flavor >= 0 && op.flavor < 10 ? op.flavor : 0,
+    done: !!op.done,
+    note: typeof op.note === 'string' ? op.note.slice(0, 1000) : '',
+    pinned: false,
+  };
+}
+
+/**
+ * A write's outcome: done once the server has it. Offline it waits on the phone and goes up by
+ * itself later ("queued"); after the first such wait the rest are not waited for.
+ */
+async function settle(write, offline) {
+  write.catch((e) => console.warn(e));
+  const later = new Promise((resolve) => setTimeout(() => resolve('queued'), offline ? 0 : 8000));
+  const outcome = await Promise.race([write.then(() => 'ok'), later]);
+  return outcome === 'queued' ? { ok: true, queued: true } : { ok: true };
+}
+
+/** Waits until [test] holds, at most [ms]; true when it does. */
+async function waitUntil(test, ms) {
+  for (const end = Date.now() + ms; !test(); ) {
+    if (Date.now() > end) return false;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return true;
+}
+
 // ---------------------------------------------------------------- copies in the phone's calendar
 
 let mirrorSent = '';
@@ -1256,6 +1373,8 @@ function pushSharedMirror() {
           start: Number.isInteger(j.start) ? j.start : null,
           duration: Number.isFinite(j.duration) ? j.duration : 60,
           done: !!j.done,
+          // Put up by this account through the app: the person's own event, so the app makes no copy.
+          mine: PUSHED_ID.test(j.id) && j.by === state.uid,
         });
       }
     }
