@@ -54,6 +54,7 @@ fun CalendarSyncSection(
     val syncing by host.syncing.collectAsState()
     var picking by remember { mutableStateOf(false) }
     var askRemove by remember { mutableStateOf(false) }
+    var askShared by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
     fun turnOn() {
@@ -87,7 +88,7 @@ fun CalendarSyncSection(
             } else {
                 onChange { it.copy(enabled = false) }
                 host.changed()
-                if (state.links.any { it.origin == CalendarLink.ORIGIN_APP }) askRemove = true
+                if (state.mirrorShared || state.links.any { it.origin == CalendarLink.ORIGIN_APP }) askRemove = true
             }
         },
     )
@@ -146,6 +147,23 @@ fun CalendarSyncSection(
                 host.changed()
             },
         )
+        SwitchRow(
+            title = "공유 젤리를 캘린더에 표시 (읽기 전용)",
+            description = "공유 달력의 암호 키는 이 폰을 벗어나지 않아요. ‘공유 젤리’ 탭에 보이는 일정만 사본으로 넣고, " +
+                "앱의 젤리로는 가져오지 않아요.",
+            checked = state.mirrorShared,
+            onChange = { on ->
+                message = null
+                if (on) {
+                    askShared = true
+                } else {
+                    onChange { it.copy(mirrorShared = false) }
+                    host.removeShared { removed ->
+                        message = if (removed >= 0) "캘린더에서 공유 사본 ${removed}개를 지웠어요" else "캘린더에서 공유 사본을 지우지 못했어요"
+                    }
+                }
+            },
+        )
         Text(
             keepWords(
                 "캘린더의 반복 일정과 종일 일정, 오늘 이전 일정은 젤리로 가져오지 않아요. " +
@@ -190,7 +208,10 @@ fun CalendarSyncSection(
         AlertDialog(
             onDismissRequest = { askRemove = false },
             title = { Text("캘린더에 보낸 젤리 일정") },
-            text = { Text(keepWords("캘린더에 보낸 젤리 일정은 그대로 남아 있어요. 지울까요? 캘린더에서 가져온 일정은 지우지 않아요.")) },
+            text = {
+                val sent = if (state.mirrorShared) "캘린더에 보낸 젤리 일정과 공유 사본은" else "캘린더에 보낸 젤리 일정은"
+                Text(keepWords("$sent 그대로 남아 있어요. 지울까요? 캘린더에서 가져온 일정은 지우지 않아요."))
+            },
             confirmButton = {
                 TextButton(onClick = {
                     askRemove = false
@@ -201,6 +222,32 @@ fun CalendarSyncSection(
             },
             dismissButton = {
                 TextButton(onClick = { askRemove = false }) { Text("그대로 두기") }
+            },
+        )
+    }
+
+    if (askShared) {
+        AlertDialog(
+            onDismissRequest = { askShared = false },
+            title = { Text("공유 일정을 캘린더에 넣을까요?") },
+            text = {
+                Text(
+                    keepWords(
+                        "공유 달력은 들어온 사람의 기기에서만 열리도록 암호화돼 있지만, 캘린더에 넣은 사본은 그렇지 않아요. " +
+                            "사본의 제목·날짜·시간은 구글 서버에 그대로 저장돼요. 함께 쓰는 사람에게 먼저 동의를 받아 주세요.\n\n" +
+                            "‘공유 젤리’ 탭을 열면 그때 보이는 공유 일정이 들어가요. 메모는 넣지 않고, 공유 일정이 바뀌거나 지워지면 사본도 따라가요.",
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askShared = false
+                    onChange { it.copy(mirrorShared = true) }
+                    host.changed()
+                }) { Text("넣기") }
+            },
+            dismissButton = {
+                TextButton(onClick = { askShared = false }) { Text("취소") }
             },
         )
     }

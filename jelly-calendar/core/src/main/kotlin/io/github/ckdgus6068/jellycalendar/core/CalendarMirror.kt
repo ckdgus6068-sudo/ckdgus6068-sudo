@@ -37,6 +37,11 @@ data class CalendarSyncState(
     val lastSyncAt: Long = 0L,
     val lastSyncSummary: String = "",
     val links: List<CalendarLink> = emptyList(),
+    /**
+     * Read-only copies of the shared calendar's jellies ([SharedMirror]). Off until turned on,
+     * since the copies are not end-to-end encrypted like the shared calendar itself.
+     */
+    val mirrorShared: Boolean = false,
 ) {
     val ready: Boolean get() = enabled && calendarId > 0L
 }
@@ -126,7 +131,7 @@ data class JellyMarker(
     val flavor: Int = 0,
     val statusName: String = JellyStatus.PLANNED.name,
     val pinned: Boolean = false,
-    /** A read-only copy of a shared jelly. Never written by this version; always left alone. */
+    /** A read-only copy of a shared jelly ([SharedMirror]): never taken in as a jelly. */
     val shared: Boolean = false,
 )
 
@@ -248,6 +253,9 @@ data class SyncResult(
     val conflicts: Int = 0,
     val skippedRecurring: Int = 0,
     val skippedAllDay: Int = 0,
+    /** Copies of shared jellies written or put back, and deleted. */
+    val sharedWritten: Int = 0,
+    val sharedDeleted: Int = 0,
     val error: String? = null,
 ) {
     val ok: Boolean get() = error == null
@@ -260,6 +268,8 @@ data class SyncResult(
         if (deletedRemote > 0) parts += "캘린더에서 지움 ${deletedRemote}개"
         if (deletedLocal > 0) parts += "앱에서 지움 ${deletedLocal}개"
         if (conflicts > 0) parts += "충돌 ${conflicts}건(앱 우선)"
+        if (sharedWritten > 0) parts += "공유 사본 ${sharedWritten}개 맞춤"
+        if (sharedDeleted > 0) parts += "공유 사본 ${sharedDeleted}개 지움"
         val changed = if (parts.isEmpty()) "바뀐 게 없어요" else parts.joinToString(" · ")
         val skipped = ArrayList<String>()
         if (skippedRecurring > 0) skipped += "반복 일정 ${skippedRecurring}개"
@@ -404,11 +414,12 @@ object CalendarMirror {
 
         for (event in remote) {
             if (event.cancelled) continue
+            // A copy of a shared jelly is never taken in, nor counted as skipped.
+            if (event.marker?.shared == true) continue
             if (event.recurring) {
                 skippedRecurring++
                 continue
             }
-            if (event.marker?.shared == true) continue
             val link = byEvent[event.eventId]
             if (event.allDay) {
                 // A tied event that became all-day is left as it is, and so is its jelly.

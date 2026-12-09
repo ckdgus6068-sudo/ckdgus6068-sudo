@@ -420,6 +420,7 @@ fun JellyCalendarApp(
         idleWobble = data.settings.idleWobble,
         look = data.settings.look,
         lookOnMine = data.settings.lookOnMine,
+        mirrorToCalendar = data.calendar.ready && data.calendar.mirrorShared,
         actions = hostActions,
     )
 

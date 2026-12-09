@@ -201,6 +201,8 @@ class MainActivity : ComponentActivity() {
             override fun syncNow() = app.calendarSyncer.request()
 
             override fun removeSent(onDone: (Int) -> Unit) = app.calendarSyncer.removeSent(onDone)
+
+            override fun removeShared(onDone: (Int) -> Unit) = app.calendarSyncer.removeShared(onDone)
         }
     }
 
@@ -276,6 +278,15 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun hostState(): String = hostJson
+
+        /**
+         * The shared jellies the page shows, already opened by the page, for read-only copies in the
+         * picked calendar. Only sent while "calendarMirrorShared" is on; kept in memory only.
+         */
+        @JavascriptInterface
+        fun mirrorShared(json: String) {
+            app.calendarSyncer.onSharedSnapshot(json)
+        }
 
         /** Whether the app can sign in with Google for the page (set up in res/values/config.xml). */
         @JavascriptInterface
@@ -407,6 +418,7 @@ class MainActivity : ComponentActivity() {
             .put("wobble", host.idleWobble)
             .apply { host.look?.let { put("look", JSONObject().put("job", it.job).put("v", it.v)) } }
             .put("lookOnMine", host.lookOnMine)
+            .put("calendarMirrorShared", host.mirrorToCalendar)
             .put("personal", personal)
             .toString()
     }

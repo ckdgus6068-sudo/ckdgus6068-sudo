@@ -9,7 +9,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A calendar kept in memory, with the same promise as the phone's: only its own calendar is reachable. */
-private class FakeCalendar(val calendarId: Long = 7L) : EventCalendar {
+internal class FakeCalendar(val calendarId: Long = 7L) : EventCalendar, SharedCopyCalendar {
     class Row(
         val calendarId: Long,
         var title: String,
@@ -74,6 +74,34 @@ private class FakeCalendar(val calendarId: Long = 7L) : EventCalendar {
         if (readOnly) return false
         deletes++
         row.deleted = true
+        return true
+    }
+
+    override fun copies(calendarId: Long): List<SharedCopy> =
+        rows.filter { (_, r) -> r.calendarId == calendarId && !r.deleted }.mapNotNull { (id, r) ->
+            val itemId = SharedMirror.itemIdOf(r.description) ?: return@mapNotNull null
+            SharedCopy(id, itemId, r.title, r.description, r.date, r.startMin.takeUnless { r.allDay }, r.durationMin, r.recurring)
+        }
+
+    override fun insertCopy(calendarId: Long, draft: CopyDraft): Long? {
+        if (readOnly) return null
+        inserts++
+        return add(
+            Row(calendarId, draft.title, draft.description, draft.date, draft.startMin ?: 0, draft.durationMin, allDay = draft.startMin == null),
+        )
+    }
+
+    override fun updateCopy(calendarId: Long, eventId: Long, draft: CopyDraft): Boolean {
+        val row = rows[eventId]?.takeIf { it.calendarId == calendarId && !it.deleted } ?: return false
+        if (readOnly) return false
+        updates++
+        row.title = draft.title
+        row.description = draft.description
+        row.date = draft.date
+        row.startMin = draft.startMin ?: 0
+        row.durationMin = draft.durationMin
+        row.allDay = draft.startMin == null
+        row.recurring = false
         return true
     }
 }

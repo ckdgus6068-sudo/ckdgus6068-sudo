@@ -12,10 +12,14 @@ import android.os.Looper
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import io.github.ckdgus6068.jellycalendar.core.CalendarChoice
+import io.github.ckdgus6068.jellycalendar.core.CopyDraft
 import io.github.ckdgus6068.jellycalendar.core.EventCalendar
 import io.github.ckdgus6068.jellycalendar.core.EventDraft
 import io.github.ckdgus6068.jellycalendar.core.MarkerCodec
 import io.github.ckdgus6068.jellycalendar.core.RemoteEvent
+import io.github.ckdgus6068.jellycalendar.core.SharedCopy
+import io.github.ckdgus6068.jellycalendar.core.SharedCopyCalendar
+import io.github.ckdgus6068.jellycalendar.core.SharedMirror
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -30,7 +34,7 @@ import java.time.ZoneOffset
  * app's own notes go only into the description (the marker line), never into the SYNC_DATA or
  * extended-property columns, which belong to Google's sync. Call from a background thread.
  */
-class CalendarGateway(context: Context) : EventCalendar {
+class CalendarGateway(context: Context) : EventCalendar, SharedCopyCalendar {
     private val context = context.applicationContext
     private val resolver get() = context.contentResolver
     private val zone: ZoneId get() = ZoneId.systemDefault()
@@ -184,6 +188,65 @@ class CalendarGateway(context: Context) : EventCalendar {
         }.getOrDefault(0) > 0
     }
 
+    override fun copies(calendarId: Long): List<SharedCopy> {
+        if (!canRead()) return emptyList()
+        val projection = arrayOf(
+            Events._ID,
+            Events.TITLE,
+            Events.DESCRIPTION,
+            Events.DTSTART,
+            Events.DTEND,
+            Events.ALL_DAY,
+            Events.RRULE,
+            Events.ORIGINAL_ID,
+        )
+        val selection = "${Events.CALENDAR_ID} = ? AND ${Events.DELETED} = 0 AND ${Events.DESCRIPTION} LIKE ?"
+        val args = arrayOf(calendarId.toString(), "%${SharedMirror.MARKER_PREFIX}%")
+        val found = ArrayList<SharedCopy>()
+        resolver.query(Events.CONTENT_URI, projection, selection, args, null)?.use { c ->
+            while (c.moveToNext()) {
+                val description = c.getString(2).orEmpty()
+                val itemId = SharedMirror.itemIdOf(description) ?: continue
+                val start = c.getLong(3)
+                val end = if (c.isNull(4)) start else c.getLong(4)
+                val allDay = c.getInt(5) == 1
+                val at = Instant.ofEpochMilli(start).atZone(if (allDay) ZoneOffset.UTC else zone)
+                found += SharedCopy(
+                    eventId = c.getLong(0),
+                    itemId = itemId,
+                    title = c.getString(1).orEmpty(),
+                    description = description,
+                    date = at.toLocalDate(),
+                    startMin = if (allDay) null else at.hour * 60 + at.minute,
+                    durationMin = ((end - start) / 60_000L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                    recurring = !c.getString(6).isNullOrBlank() || !c.getString(7).isNullOrBlank(),
+                )
+            }
+        }
+        return found
+    }
+
+    /** Shown as free time: a copy of someone else's plan does not make the person busy. */
+    override fun insertCopy(calendarId: Long, draft: CopyDraft): Long? {
+        if (!canWrite()) return null
+        val values = copyValues(draft).apply {
+            put(Events.CALENDAR_ID, calendarId)
+            put(Events.STATUS, Events.STATUS_CONFIRMED)
+            put(Events.HAS_ALARM, 0)
+            put(Events.AVAILABILITY, Events.AVAILABILITY_FREE)
+        }
+        val uri = runCatching { resolver.insert(Events.CONTENT_URI, values) }.getOrNull() ?: return null
+        return runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0 }
+    }
+
+    override fun updateCopy(calendarId: Long, eventId: Long, draft: CopyDraft): Boolean {
+        if (!canWrite()) return false
+        val uri = ContentUris.withAppendedId(Events.CONTENT_URI, eventId)
+        return runCatching {
+            resolver.update(uri, copyValues(draft), "${Events.CALENDAR_ID} = ?", arrayOf(calendarId.toString()))
+        }.getOrDefault(0) > 0
+    }
+
     /** Calls [onChange] on the main thread whenever any calendar on the phone changes. */
     fun observe(onChange: () -> Unit): ContentObserver {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -201,6 +264,22 @@ class CalendarGateway(context: Context) : EventCalendar {
 
     fun stopObserving(observer: ContentObserver) {
         runCatching { resolver.unregisterContentObserver(observer) }
+    }
+
+    /** A copy with a time is written like a jelly; one without is an all-day event (UTC days). */
+    private fun copyValues(draft: CopyDraft): ContentValues {
+        val startMin = draft.startMin
+        if (startMin != null) {
+            return values(EventDraft(draft.title, draft.description, draft.date, startMin, draft.durationMin))
+        }
+        return ContentValues().apply {
+            put(Events.TITLE, draft.title)
+            put(Events.DESCRIPTION, draft.description)
+            put(Events.DTSTART, draft.date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+            put(Events.DTEND, draft.date.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+            put(Events.EVENT_TIMEZONE, "UTC")
+            put(Events.ALL_DAY, 1)
+        }
     }
 
     /** The jelly's time on this phone's clock; the calendar keeps the moment and the time zone. */

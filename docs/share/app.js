@@ -1011,7 +1011,8 @@ function syncCurrent(id) {
 
 function watchGroup(id) {
   if (groups.has(id)) return groups.get(id);
-  const g = { id, space: null, members: [], jellies: [], unsubs: [] };
+  // ready: the jellies have come at least once (before that, [] means "not yet", not "none").
+  const g = { id, space: null, members: [], jellies: [], ready: false, unsubs: [] };
   groups.set(id, g);
   const lost = (e) => {
     if (leaving.has(id)) return;
@@ -1040,6 +1041,7 @@ function watchGroup(id) {
   }, lost));
   g.unsubs.push(store.watchJellies(id, (jellies) => {
     g.jellies = jellies;
+    g.ready = true;
     syncCurrent(id);
     render();
   }, (e) => console.warn(e)));
@@ -1221,6 +1223,50 @@ function render() {
   renderScreen();
   // An open day's sheet follows the changes too.
   if (state.sheet?.kind === 'day') buildDaySheet();
+  pushSharedMirror();
+}
+
+// ---------------------------------------------------------------- copies in the phone's calendar
+
+let mirrorSent = '';
+
+/**
+ * Inside the app, with "공유 젤리를 캘린더에 표시" on in its settings: hands the app the shared
+ * jellies this page has opened (title, day, time, done; never memos or names), for read-only copies
+ * in the phone's calendar. The keys stay here. Sent only once every calendar on this phone has
+ * loaded (an early, empty list would make the app delete the copies), and only when it changed.
+ */
+function pushSharedMirror() {
+  try {
+    if (!bridge?.mirrorShared || !state.host?.calendarMirrorShared) {
+      mirrorSent = '';
+      return;
+    }
+    if (!state.uid) return;
+    const ids = savedSpaces().filter((id) => !leaving.has(id));
+    if (!ids.every((id) => groups.get(id)?.ready)) return;
+    const items = [];
+    for (const id of ids) {
+      for (const j of groups.get(id).jellies) {
+        if (typeof j?.title !== 'string' || !j.title.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(j.date || '')) continue;
+        items.push({
+          id: `${id}:${j.id}`,
+          title: j.title,
+          date: j.date,
+          start: Number.isInteger(j.start) ? j.start : null,
+          duration: Number.isFinite(j.duration) ? j.duration : 60,
+          done: !!j.done,
+        });
+      }
+    }
+    items.sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+    const text = JSON.stringify({ v: 1, items });
+    if (text === mirrorSent) return;
+    mirrorSent = text;
+    bridge.mirrorShared(text);
+  } catch (e) {
+    console.warn(e);
+  }
 }
 
 function renderScreen() {

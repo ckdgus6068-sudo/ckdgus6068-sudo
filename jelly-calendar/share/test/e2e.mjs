@@ -593,6 +593,7 @@ try {
       foundGolden: call('foundGolden'),
       setAlarm: call('setAlarm'),
       openAlarmEditor: call('openAlarmEditor'),
+      mirrorShared: call('mirrorShared'),
     };
   }, `${month}-17`);
   const called = (page, name, arg) => page.waitForFunction(
@@ -634,6 +635,31 @@ try {
     window.jellyHost.poke();
   });
   check((await display(app)).includes('Bagel'), 'all: follows the lettering picked in the app');
+
+  // "공유 젤리를 캘린더에 표시" in the app: while it is off the page hands nothing over; on, it hands
+  // over the shared jellies it has opened (no memos, no names, none of the phone's own), once.
+  const mirrorCalls = () => app.evaluate(() => window.__calls.filter((c) => c[0] === 'mirrorShared').map((c) => c[1]));
+  check((await mirrorCalls()).length === 0, 'calendar copies: nothing is handed to the app while the option is off');
+  await app.evaluate(() => {
+    window.__host = { ...window.__host, calendarMirrorShared: true };
+    window.jellyHost.poke();
+  });
+  await app.waitForFunction(() => window.__calls.some((c) => c[0] === 'mirrorShared'), null, { timeout: 5000 });
+  const mirrored = JSON.parse((await mirrorCalls())[0]).items;
+  const keys = [...new Set(mirrored.flatMap((it) => Object.keys(it)))].sort().join(',');
+  check(
+    mirrored.length >= 3 && keys === 'date,done,duration,id,start,title' &&
+      mirrored.every((it) => /^[^:]+:[^:]+$/.test(it.id) && /^\d{4}-\d{2}-\d{2}$/.test(it.date)) &&
+      !mirrored.some((it) => ['헬스', '보고서 작성'].includes(it.title)),
+    `calendar copies: the shared jellies go to the app as plain fields, without memos (${mirrored.length}, ${keys})`,
+  );
+  await app.evaluate(() => window.jellyHost.poke());
+  await app.waitForTimeout(400);
+  check((await mirrorCalls()).length === 1, 'calendar copies: nothing is handed over again while nothing changed');
+  await app.evaluate(() => {
+    window.__host = { ...window.__host, calendarMirrorShared: false };
+    window.jellyHost.poke();
+  });
 
   // The character picked in the app's settings: my own jellies wear it when the app says so, and
   // the page puts it into my profile in every calendar.

@@ -105,6 +105,9 @@ interface CalendarHost {
 
     /** Deletes the events the app sent and forgets every link; [onDone] gets how many went, -1 on failure. */
     fun removeSent(onDone: (Int) -> Unit)
+
+    /** The shared copies were turned off: deletes them; [onDone] gets how many went, -1 on failure. */
+    fun removeShared(onDone: (Int) -> Unit)
 }
 
 /** What the shared page shows inside the app, and what it may ask the app to do. */
@@ -124,6 +127,8 @@ class SharedHost(
     /** My character (null until picked: the page then hands over its own), and whether mine wear it. */
     val look: Look?,
     val lookOnMine: Boolean,
+    /** The page hands the app the shared jellies it shows, for read-only copies in the calendar. */
+    val mirrorToCalendar: Boolean = false,
     val actions: SharedHostActions,
 )
 
